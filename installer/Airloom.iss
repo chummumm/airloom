@@ -44,7 +44,7 @@ Name: "{group}\Airloom"; Filename: "{app}\Airloom.exe"
 Name: "{autodesktop}\Airloom"; Filename: "{app}\Airloom.exe"; Tasks: desktopicon; Check: IsNewInstall
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Flags: uninsdeletevalue; Tasks: startup; Check: IsNewInstall
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Tasks: startup; Check: IsNewInstall
 
 [Run]
 Filename: "{app}\Airloom.exe"; Description: "Open Airloom"; Flags: nowait postinstall skipifsilent
@@ -70,8 +70,24 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (not IsNewInstall) and (PageID in
-    [wpWelcome, wpLicense, wpSelectDir, wpSelectProgramGroup, wpSelectTasks]);
+  case PageID of
+    wpWelcome, wpLicense, wpSelectDir, wpSelectProgramGroup, wpSelectTasks:
+      Result := not IsNewInstall;
+  else
+    Result := False;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  StartupCommand: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
+        'Airloom', StartupCommand) then
+      if CompareText(StartupCommand, '"' + ExpandConstant('{app}\Airloom.exe') +
+          '" --background') = 0 then
+        RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Airloom');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
