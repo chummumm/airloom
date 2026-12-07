@@ -19,41 +19,46 @@ function Run-Setup([string]$executable, [string]$arguments) {
     $process.ExitCode
 }
 
+. (Join-Path $PSScriptRoot 'installer-dialog.ps1')
+
 function Invoke-UpdateWizard {
-    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-    $process = Start-Process $setup -ArgumentList '/SP- /NORESTART' -PassThru
-    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
-    $isWizard = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'TWizardForm')
-    $clickedUpdate = $false
-    $deadline = [datetime]::UtcNow.AddSeconds(90)
+    $process = Start-Process $setup -ArgumentList ('/SP- /NORESTART /LOG="' + (Join-Path $testRoot 'wizard.log') + '"') -PassThru
+    $clicked = $false
+    $finished = $false
+    $deadline = [datetime]::UtcNow.AddSeconds(100)
+    $previous = ''
     try {
         while (-not $process.HasExited -and [datetime]::UtcNow -lt $deadline) {
-            Start-Sleep -Milliseconds 250
-            foreach ($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $isWizard)) {
-                if ($window.Current.Name -notlike '*Airloom*') { continue }
-                $visible = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                    [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { -not $_.Current.IsOffscreen })
-                $buttons = @($visible | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button })
-                if (-not $clickedUpdate) {
-                    $button = $buttons | Where-Object { $_.Current.Name.Replace('&','') -eq 'Update' } | Select-Object -First 1
-                    if (-not $button) { continue }
-                    $clickedUpdate = $true
-                } else {
-                    $button = $buttons | Where-Object { $_.Current.Name.Replace('&','') -eq 'Finish' } | Select-Object -First 1
-                    if (-not $button) { continue }
-                    foreach ($box in ($visible | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::CheckBox })) {
-                        $toggle = $box.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-                        if ($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
-                    }
-                }
-                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                break
+            $controls = @(Get-InstallerControls $process.Id)
+            $buttons = @($controls | Where-Object { $_.ClassName -like '*Button' })
+            $labels = ($controls | Where-Object Text | ForEach-Object { $_.Text }) -join ' | '
+            if ($labels -and $labels -ne $previous) {
+                Write-Host ('Wizard: ' + $labels.Substring(0, [Math]::Min(700, $labels.Length)))
+                $previous = $labels
             }
+            if (-not $clicked) {
+                $action = $buttons | Where-Object { $_.Text.Replace('&','') -match '^(Update$|升级)' } | Select-Object -First 1
+                if ($action -and $labels.IndexOf($target, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    if ($controls | Where-Object Editable) { throw 'The existing location is editable.' }
+                    $clicked = [InstallerDialog]::Click($action.Handle)
+                }
+            } elseif (-not $finished) {
+                $action = $buttons | Where-Object { $_.Text.Replace('&','') -match '^(Finish$|完成)' } | Select-Object -First 1
+                if ($action) {
+                    foreach ($box in ($controls | Where-Object CheckBox)) { [InstallerDialog]::Uncheck($box.Handle) }
+                    $finished = [InstallerDialog]::Click($action.Handle)
+                }
+            }
+            Start-Sleep -Milliseconds 350
         }
-        if (-not $clickedUpdate -or -not $process.HasExited -or $process.ExitCode -ne 0) { throw 'Direct update wizard did not complete.' }
+        if (-not $clicked -or -not $process.HasExited -or $process.ExitCode -ne 0) {
+            throw "Upgrade wizard did not finish. Update clicked: $clicked. Finish clicked: $finished. Last page: $previous"
+        }
     } finally {
         if (-not $process.HasExited) { $process.Kill($true) }
+        if (-not $finished -and (Test-Path (Join-Path $testRoot 'wizard.log'))) {
+            Get-Content (Join-Path $testRoot 'wizard.log') -Tail 18 | Write-Host
+        }
     }
 }
 
@@ -73,6 +78,11 @@ try {
         throw 'A conflicting upgrade destination was accepted.'
     }
     Invoke-UpdateWizard
+    $app = Join-Path $target 'Airloom.exe'
+    if (Get-Process -Name Airloom -ErrorAction SilentlyContinue | Where-Object Path -eq $app) {
+        $helper = Join-Path $target 'Airloom.Update.exe'
+        if ((Run-Setup $helper ('--request-exit "' + $app + '"')) -ne 0) { throw 'Updated Airloom did not exit.' }
+    }
     $after = Get-ItemProperty -LiteralPath $registration
     if ($after.'Inno Setup: App Path' -ne $target -or $after.UninstallString -ne $record.UninstallString -or
         (Get-ItemPropertyValue $runKey Airloom) -ne $startup) {
@@ -87,6 +97,7 @@ if ((Test-Path -LiteralPath $registration) -or (Test-Path -LiteralPath (Join-Pat
     throw 'Uninstall did not clean the registered installation correctly.'
 }
 [IO.File]::Delete($marker)
+[IO.File]::Delete((Join-Path $testRoot 'wizard.log'))
 [IO.Directory]::Delete($target)
 [IO.Directory]::Delete($testRoot)
 Write-Host 'Custom install, in-place update, conflicting path and registered uninstall passed.'
