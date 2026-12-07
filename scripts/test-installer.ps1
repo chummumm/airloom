@@ -12,6 +12,9 @@ $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('Airloom-' + [guid]::NewGuid()
 $target = Join-Path $testRoot '程序 Files'
 $other = Join-Path $testRoot 'Other'
 $silent = '/VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART'
+$evidence = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '../artifacts')).FullName
+$wizardLog = Join-Path $evidence 'installer-upgrade.log'
+$uninstallLog = Join-Path $evidence 'installer-uninstall.log'
 
 function Run-Setup([string]$executable, [string]$arguments) {
     $process = Start-Process -FilePath $executable -ArgumentList $arguments -PassThru
@@ -22,7 +25,7 @@ function Run-Setup([string]$executable, [string]$arguments) {
 . (Join-Path $PSScriptRoot 'installer-dialog.ps1')
 
 function Invoke-UpdateWizard {
-    $process = Start-Process $setup -ArgumentList ('/SP- /NORESTART /LOG="' + (Join-Path $testRoot 'wizard.log') + '"') -PassThru
+    $process = Start-Process $setup -ArgumentList ('/SP- /NORESTART /LOG="' + $wizardLog + '"') -PassThru
     $clicked = $false
     $finished = $false
     $deadline = [datetime]::UtcNow.AddSeconds(100)
@@ -56,8 +59,8 @@ function Invoke-UpdateWizard {
         }
     } finally {
         if (-not $process.HasExited) { $process.Kill($true) }
-        if (-not $finished -and (Test-Path (Join-Path $testRoot 'wizard.log'))) {
-            Get-Content (Join-Path $testRoot 'wizard.log') -Tail 18 | Write-Host
+        if (-not $finished -and (Test-Path $wizardLog)) {
+            Get-Content $wizardLog -Tail 18 | Write-Host
         }
     }
 }
@@ -79,9 +82,18 @@ try {
     }
     Invoke-UpdateWizard
     $app = Join-Path $target 'Airloom.exe'
-    if (Get-Process -Name Airloom -ErrorAction SilentlyContinue | Where-Object Path -eq $app) {
-        $helper = Join-Path $target 'Airloom.Update.exe'
-        if ((Run-Setup $helper ('--request-exit "' + $app + '"')) -ne 0) { throw 'Updated Airloom did not exit.' }
+    if (-not (Get-Process -Name Airloom -ErrorAction SilentlyContinue | Where-Object Path -eq $app)) {
+        Start-Process $app -ArgumentList '--background'
+    }
+    $deadline = [datetime]::UtcNow.AddSeconds(25)
+    do {
+        $appId = [InstallerDialog]::ReadyAirloomProcess()
+        if ($appId) { $running = Get-Process -Id $appId -ErrorAction SilentlyContinue }
+        if ($running -and $running.Path -eq $app) { break }
+        Start-Sleep -Milliseconds 200
+    } while ([datetime]::UtcNow -lt $deadline)
+    if (-not $running -or $running.Path -ne $app) {
+        throw 'Installed Airloom did not become ready for the live uninstall test.'
     }
     $after = Get-ItemProperty -LiteralPath $registration
     if ($after.'Inno Setup: App Path' -ne $target -or $after.UninstallString -ne $record.UninstallString -or
@@ -90,14 +102,25 @@ try {
     }
     if (-not (Test-Path -LiteralPath (Join-Path $target 'Airloom.exe'))) { throw 'Updated application is missing.' }
 } finally {
-    if ((Run-Setup $uninstaller $silent) -ne 0) { throw 'Registered uninstaller failed.' }
+    if ((Run-Setup $uninstaller ($silent + ' /LOG="' + $uninstallLog + '"')) -ne 0) { throw 'Registered uninstaller failed.' }
 }
-if ((Test-Path -LiteralPath $registration) -or (Test-Path -LiteralPath (Join-Path $target 'Airloom.exe')) -or
-    (Get-ItemProperty $runKey -Name Airloom -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $marker)) {
-    throw 'Uninstall did not clean the registered installation correctly.'
+# Inno's first process exits so its temporary worker can remove the uninstaller
+# itself and finish the post-uninstall steps.
+$deadline = [datetime]::UtcNow.AddSeconds(45)
+do {
+    $registered = Test-Path -LiteralPath $registration
+    $binaryPresent = Test-Path -LiteralPath (Join-Path $target 'Airloom.exe')
+    $uninstallerPresent = Test-Path -LiteralPath $uninstaller
+    $startupPresent = $null -ne (Get-ItemProperty $runKey -Name Airloom -ErrorAction SilentlyContinue)
+    if (-not ($registered -or $binaryPresent -or $uninstallerPresent -or $startupPresent)) { break }
+    Start-Sleep -Milliseconds 200
+} while ([datetime]::UtcNow -lt $deadline)
+if ($registered -or $binaryPresent -or $uninstallerPresent -or $startupPresent -or -not $running.HasExited -or
+    -not (Test-Path -LiteralPath $marker)) {
+    Get-Content $uninstallLog -Tail 45 | Write-Host
+    throw "Uninstall incomplete: registration=$registered, main=$binaryPresent, uninstaller=$uninstallerPresent, startup=$startupPresent."
 }
 [IO.File]::Delete($marker)
-[IO.File]::Delete((Join-Path $testRoot 'wizard.log'))
 [IO.Directory]::Delete($target)
 [IO.Directory]::Delete($testRoot)
 Write-Host 'Custom install, in-place update, conflicting path and registered uninstall passed.'

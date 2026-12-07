@@ -80,8 +80,23 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  StartupCommand: String;
+  StartupCommand, Helper, ApplicationPath: String;
+  ExitCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    Helper := ExpandConstant('{app}\Airloom.Update.exe');
+    ApplicationPath := ExpandConstant('{app}\Airloom.exe');
+    if FileExists(Helper) and FileExists(ApplicationPath) then
+      if Exec(Helper, '--request-exit "' + ApplicationPath + '"',
+          '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+      begin
+        Log('Airloom uninstall exit check: ' + IntToStr(ExitCode));
+        { Another running copy owns different files. }
+        if (ExitCode <> 0) and (ExitCode <> 11) then
+          RaiseException('Exit Airloom from its tray menu, then run Uninstall again.');
+      end;
+  end;
   if CurUninstallStep = usPostUninstall then
     if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run',
         'Airloom', StartupCommand) then

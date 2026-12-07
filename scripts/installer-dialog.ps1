@@ -20,6 +20,7 @@ public static class InstallerDialog {
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern IntPtr GetProp(IntPtr h, string name);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int size);
     [DllImport("user32", EntryPoint="GetWindowLongW")] static extern int GetStyle(IntPtr h, int index);
     [DllImport("user32", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)]
@@ -57,6 +58,15 @@ public static class InstallerDialog {
     }
     public static bool Click(IntPtr h) { return IsWindowEnabled(h) && Post(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
     public static void Uncheck(IntPtr h) { Post(h, 0x00F1, IntPtr.Zero, IntPtr.Zero); }
+    public static int ReadyAirloomProcess() {
+        int pid = 0;
+        EnumWindows(delegate(IntPtr h, IntPtr tag) {
+            if (GetProp(h, "Airloom.GracefulExit.v1") == IntPtr.Zero) return true;
+            GetWindowThreadProcessId(h, out pid);
+            return false;
+        }, IntPtr.Zero);
+        return pid;
+    }
 }
 '@
 
