@@ -41,21 +41,69 @@ Source: "..\native\Airloom\bin\x64\Release\Airloom.Update.exe"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\Airloom"; Filename: "{app}\Airloom.exe"
-Name: "{autodesktop}\Airloom"; Filename: "{app}\Airloom.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Airloom"; Filename: "{app}\Airloom.exe"; Tasks: desktopicon; Check: IsNewInstall
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Flags: uninsdeletevalue; Tasks: startup; Check: IsNewInstall
 
 [Run]
 Filename: "{app}\Airloom.exe"; Description: "Open Airloom"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  InstalledDir, InstalledVersion: String;
+
+procedure InitializeWizard;
+var
+  Key: String;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    ExpandConstant('{#SetupSetting("AppId")}') + '_is1';
+  if RegQueryStringValue(HKCU64, Key, 'Inno Setup: App Path', InstalledDir) then
+    RegQueryStringValue(HKCU64, Key, 'DisplayVersion', InstalledVersion);
+end;
+
+function IsNewInstall: Boolean;
+begin
+  Result := InstalledDir = '';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (not IsNewInstall) and (PageID in
+    [wpWelcome, wpLicense, wpSelectDir, wpSelectProgramGroup, wpSelectTasks]);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpReady) and (not IsNewInstall) then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Update Airloom';
+    WizardForm.PageDescriptionLabel.Caption := 'Update the existing installation.';
+    WizardForm.ReadyLabel.Caption := 'Click Update to continue.';
+    WizardForm.ReadyMemo.Lines.Text :=
+      'Installed version: ' + InstalledVersion + #13#10 +
+      'Package version: {#AppVersion}' + #13#10#13#10 +
+      'Installation folder:' + #13#10 + InstalledDir;
+    WizardForm.ReadyMemo.Visible := True;
+    WizardForm.NextButton.Caption := '&Update';
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Helper: String;
   ExitCode: Integer;
 begin
   Result := '';
+  if (not IsNewInstall) and
+      (CompareText(RemoveBackslashUnlessRoot(ExpandFileName(InstalledDir)),
+       RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')))) <> 0) then
+  begin
+    Result := 'Airloom is already installed in ' + InstalledDir +
+      '. Run Setup for that folder to update it.';
+    Exit;
+  end;
   ExtractTemporaryFile('Airloom.Update.exe');
   Helper := ExpandConstant('{tmp}\Airloom.Update.exe');
   if not Exec(Helper, '--request-exit "' + ExpandConstant('{app}\Airloom.exe') + '"',
