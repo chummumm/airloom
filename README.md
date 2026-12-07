@@ -41,7 +41,7 @@
 
 ## 下载与运行
 
-正式安装包及对应构建证据以 [GitHub Latest](https://github.com/chummumm/airloom/releases/latest) 为准。只有完整 Windows/Linux 构建和发布检查通过后才发布安装包。
+正式安装包与便携版可从 [GitHub Latest](https://github.com/chummumm/airloom/releases/latest) 下载。0.4.5 对应源码提交 `95ac98d6aa4e9dd63491b3b215f4a7ccbc56dea3`，Windows 验证覆盖在自定义目录中升级和卸载仍在运行的托盘程序。[构建与安装器测试](https://github.com/chummumm/airloom/actions/runs/47740623019) · [发布记录](https://github.com/chummumm/airloom/actions/runs/47741926282)
 
 **从 0.1.x / 0.2.0 升级，请先右键系统托盘中的 Airloom →“退出 Airloom”，再运行新安装包。** 关闭旧版窗口只会隐藏到托盘；旧版没有新的安装退出协议，新安装器会提示先退出。0.2.1 及更新版本可使用应用内更新和新的进程退出流程。详见[安装与升级说明](docs/updates.md)。
 
