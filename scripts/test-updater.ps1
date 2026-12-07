@@ -25,3 +25,5 @@ try {
 } finally {
     $env:AIRLOOM_STARTUP_TRACE = $PriorStartupTrace
 }
+
+& (Join-Path $PSScriptRoot 'test-installer.ps1')

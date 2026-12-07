@@ -30,6 +30,12 @@ certificate.
 
 ## Manual installation and older releases
 
+On a fresh installation, choose the destination in Setup. When Airloom is
+already registered for the current user, Setup shows the installed version,
+package version and original folder on an Update page. An explicit destination
+that conflicts with that registration stops before files are replaced. Windows
+Apps runs the uninstaller recorded for the original folder.
+
 Before replacing application files, Setup extracts its bundled update helper
 and runs an installation preflight. The helper identifies the Airloom window,
 checks the owning process's executable path, and sends the registered
@@ -81,7 +87,7 @@ When the old process has exited, it then attempts to reopen Airloom; a failure
 or reboot-required result is shown in the settings update status on the next
 launch. A parent-exit timeout leaves the existing app in place instead of
 starting another copy. Updating a portable copy uses the installer in that
-copy's current directory.
+copy's current directory when there is no separate registered installation.
 
 ## Cleanup scope
 
