@@ -4,7 +4,7 @@
 
 一个从零实现的 Windows 原生音频投放应用：WinUI 3 界面、Rust 音频核心，以及 Windows 自带的端点和进程音频采集。可投放系统声音，也可只选择一个应用；无需安装虚拟声卡驱动。
 
-> **0.4.4**：同步新的路线舞台、扬声器列表与固定控制栏，加入由真实状态驱动的连线、粒子和页面动效。保留设备音量读取、重新发现和切换音源保留连接；窗口隐藏后停止主页连续动画。详见[版本说明](docs/releases/0.4.4.md)。
+> **0.4.5** 支持首次安装时选择目录，再次运行安装包时直接在原目录升级。从 Windows 卸载可以退出仍在运行的托盘程序。详见[版本说明](docs/releases/0.4.5.md)。
 
 [![Build and verify](https://github.com/chummumm/airloom/actions/workflows/ci.yml/badge.svg)](https://github.com/chummumm/airloom/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-626a73.svg)](LICENSE)
@@ -43,7 +43,7 @@
 
 正式安装包及对应构建证据以 [GitHub Latest](https://github.com/chummumm/airloom/releases/latest) 为准。只有完整 Windows/Linux 构建和发布检查通过后才发布安装包。
 
-**从 0.1.x / 0.2.0 升级，请先右键系统托盘中的 Airloom →“退出 Airloom”，再运行新安装包。** 关闭旧版窗口只会隐藏到托盘；旧版没有新的安装退出协议，新安装器会提示先退出。0.2.1 及更新版本可使用应用内更新和新的进程退出流程。详见[0.4.4 版本说明](docs/releases/0.4.4.md)。
+**从 0.1.x / 0.2.0 升级，请先右键系统托盘中的 Airloom →“退出 Airloom”，再运行新安装包。** 关闭旧版窗口只会隐藏到托盘；旧版没有新的安装退出协议，新安装器会提示先退出。0.2.1 及更新版本可使用应用内更新和新的进程退出流程。详见[安装与升级说明](docs/updates.md)。
 
 | 文件 | 用途 |
 | --- | --- |
