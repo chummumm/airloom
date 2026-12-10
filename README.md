@@ -4,7 +4,7 @@
 
 一个从零实现的 Windows 原生音频投放应用：WinUI 3 界面、Rust 音频核心，以及 Windows 自带的端点和进程音频采集。可投放系统声音，也可只选择一个应用；无需安装虚拟声卡驱动。
 
-> **0.4.5** 支持首次安装时选择目录，再次运行安装包时直接在原目录升级。从 Windows 卸载可以退出仍在运行的托盘程序。详见[版本说明](docs/releases/0.4.5.md)。
+> **0.4.6** 首次安装请求管理员授权，默认安装到 `C:\Program Files\Airloom`，也可以选择本地固定磁盘上的应用目录。已有安装沿用原目录和安装范围。详见[版本说明](docs/releases/0.4.6.md)。
 
 [![Build and verify](https://github.com/chummumm/airloom/actions/workflows/ci.yml/badge.svg)](https://github.com/chummumm/airloom/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-626a73.svg)](LICENSE)

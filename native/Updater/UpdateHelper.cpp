@@ -38,6 +38,57 @@ namespace
         return true;
     }
 
+    bool IsMachineInstallation(fs::path const& directory)
+    {
+        constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+            L"{932A385B-F82E-4F87-986A-4D33FF37C5D1}_is1";
+        std::wstring registered(32768, L'\0');
+        DWORD bytes = static_cast<DWORD>(registered.size() * sizeof(wchar_t));
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"Inno Setup: App Path",
+                RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, registered.data(), &bytes) != ERROR_SUCCESS)
+            return false;
+        registered.resize(wcslen(registered.c_str()));
+        return SamePath(registered, directory);
+    }
+
+    DWORD RunInstaller(fs::path const& installer, fs::path const& directory)
+    {
+        auto const machine = IsMachineInstallation(directory);
+        auto parameters = std::wstring(machine ? L"/ALLUSERS " : L"/CURRENTUSER ")
+            + L"/SILENT /NORESTART /RESTARTEXITCODE=3010 /SUPPRESSMSGBOXES /SP- /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS "
+            + Quote(L"/DIR=" + directory.wstring());
+        auto command = Quote(installer.wstring()) + L" " + parameters;
+        auto workingDirectory = installer.parent_path();
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        Handle running;
+        if (CreateProcessW(installer.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                workingDirectory.c_str(), &startup, &process))
+        {
+            running = Handle(process.hProcess);
+            CloseHandle(process.hThread);
+        }
+        else
+        {
+            auto error = GetLastError();
+            if (!machine || error != ERROR_ELEVATION_REQUIRED) return error;
+            SHELLEXECUTEINFOW launch{sizeof(launch)};
+            launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+            launch.lpVerb = L"runas";
+            launch.lpFile = installer.c_str();
+            launch.lpParameters = parameters.c_str();
+            launch.lpDirectory = workingDirectory.c_str();
+            launch.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&launch)) return GetLastError();
+            running = Handle(launch.hProcess);
+        }
+
+        if (!running) return ERROR_INVALID_HANDLE;
+        if (WaitForSingleObject(running.value, INFINITE) != WAIT_OBJECT_0) return GetLastError();
+        DWORD result{};
+        return GetExitCodeProcess(running.value, &result) ? result : GetLastError();
+    }
+
     int Run(int count, wchar_t** arguments)
     {
         if (count == 3 && std::wstring_view(arguments[1]) == L"--request-exit")
@@ -64,24 +115,9 @@ namespace
         auto const parentExit = WaitForSingleObject(parent.value, 30000);
         DWORD installerResult = ERROR_TIMEOUT;
         if (parentExit == WAIT_OBJECT_0)
-        {
-            auto installDirectory = application.parent_path();
-            auto command = Quote(installer.wstring())
-                + L" /SILENT /NORESTART /RESTARTEXITCODE=3010 /SUPPRESSMSGBOXES /SP- /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS "
-                + Quote(L"/DIR=" + installDirectory.wstring());
-            STARTUPINFOW startup{sizeof(startup)};
-            PROCESS_INFORMATION process{};
-            if (CreateProcessW(installer.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, job.c_str(), &startup, &process))
-            {
-                Handle running(process.hProcess), thread(process.hThread);
-                // Keep a read-only, non-write-sharing handle until the process
-                // opens the verified image, closing the validation/launch gap.
-                package.Reset();
-                if (WaitForSingleObject(running.value, INFINITE) == WAIT_OBJECT_0)
-                    GetExitCodeProcess(running.value, &installerResult);
-            }
-            else installerResult = GetLastError();
-        }
+            // Inno's loader may relaunch after UAC. Keep the verified package
+            // open without write or delete sharing until Setup completes.
+            installerResult = RunInstaller(installer, application.parent_path());
         package.Reset();
 
         // Delete only the package belonging to this update. The new app removes

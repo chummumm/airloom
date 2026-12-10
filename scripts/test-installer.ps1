@@ -1,8 +1,10 @@
 # Exercise the packaged installer in the disposable Windows build environment.
 $ErrorActionPreference = 'Stop'
-$registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{932A385B-F82E-4F87-986A-4D33FF37C5D1}_is1'
+$registration = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{932A385B-F82E-4F87-986A-4D33FF37C5D1}_is1'
+$userRegistration = $registration.Replace('HKLM:', 'HKCU:')
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-if ((Test-Path -LiteralPath $registration) -or (Get-ItemProperty $runKey -Name Airloom -ErrorAction SilentlyContinue)) {
+if ((Test-Path -LiteralPath $registration) -or (Test-Path -LiteralPath $userRegistration) -or
+    (Get-ItemProperty $runKey -Name Airloom -ErrorAction SilentlyContinue)) {
     throw 'The installer test needs a user without an existing Airloom installation.'
 }
 $packages = @(Get-ChildItem (Join-Path $PSScriptRoot '../dist/Airloom-*-setup-x64.exe'))
@@ -20,6 +22,20 @@ function Run-Setup([string]$executable, [string]$arguments) {
     $process = Start-Process -FilePath $executable -ArgumentList $arguments -PassThru
     if (-not $process.WaitForExit(90000)) { $process.Kill($true); throw "Setup timed out: $executable" }
     $process.ExitCode
+}
+
+function Remove-TestInstallation([string]$key) {
+    $record = Get-ItemProperty -LiteralPath $key
+    $uninstaller = $record.UninstallString.Trim('"')
+    if ((Run-Setup $uninstaller $silent) -ne 0) { throw 'Registered uninstaller failed.' }
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    while (((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $uninstaller)) -and
+           [datetime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 200
+    }
+    if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $uninstaller)) {
+        throw 'Registered uninstall did not finish.'
+    }
 }
 
 . (Join-Path $PSScriptRoot 'installer-dialog.ps1')
@@ -65,6 +81,18 @@ function Invoke-UpdateWizard {
     }
 }
 
+$defaultTarget = Join-Path $env:ProgramFiles 'Airloom'
+if ((Run-Setup $setup $silent) -ne 0) { throw 'Default machine install failed.' }
+try {
+    $defaultRecord = Get-ItemProperty -LiteralPath $registration
+    if ($defaultRecord.'Inno Setup: App Path' -ne $defaultTarget -or
+        -not (Test-Path -LiteralPath (Join-Path $defaultTarget 'Airloom.exe')) -or
+        (Test-Path -LiteralPath $userRegistration)) { throw 'Incorrect default path or installation scope.' }
+} finally {
+    Remove-TestInstallation $registration
+}
+
+[IO.Directory]::CreateDirectory($target) | Out-Null
 if ((Run-Setup $setup ($silent + ' /DIR="' + $target + '"')) -ne 0) { throw 'Fresh install failed.' }
 $record = Get-ItemProperty -LiteralPath $registration
 if ($record.'Inno Setup: App Path' -ne $target) { throw 'Fresh install used the wrong folder.' }
@@ -122,5 +150,21 @@ if ($registered -or $binaryPresent -or $uninstallerPresent -or $startupPresent -
 }
 [IO.File]::Delete($marker)
 [IO.Directory]::Delete($target)
+
+$prior = Join-Path $testRoot 'Airloom-0.4.5-setup-x64.exe'
+Invoke-WebRequest "https://github.com/chummumm/airloom/releases/download/v0.4.5/Airloom-0.4.5-setup-x64.exe" -OutFile $prior
+if ((Get-FileHash $prior).Hash -ne 'a4a344ee92265dacab88d37a02a021c8655929123c526e21874ddac5e19bf8d7') {
+    throw 'Published baseline checksum mismatch.'
+}
+if ((Run-Setup $prior ($silent + ' /DIR="' + $target + '"')) -ne 0) { throw 'Published per-user install failed.' }
+try {
+    if ((Run-Setup $setup $silent) -ne 0) { throw 'Per-user upgrade failed.' }
+    $legacyRecord = Get-ItemProperty -LiteralPath $userRegistration
+    if ($legacyRecord.'Inno Setup: App Path' -ne $target -or $legacyRecord.DisplayVersion -ne '0.4.6' -or
+        (Test-Path -LiteralPath $registration)) { throw 'Per-user upgrade changed the directory or scope.' }
+} finally {
+    Remove-TestInstallation $userRegistration
+}
+[IO.File]::Delete($prior)
 [IO.Directory]::Delete($testRoot)
-Write-Host 'Custom install, in-place update, conflicting path and registered uninstall passed.'
+Write-Host 'Default Program Files, custom machine install, in-place update, live uninstall and published per-user upgrade passed.'

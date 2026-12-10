@@ -1,5 +1,5 @@
 #define AppName "Airloom"
-#define AppVersion "0.4.5"
+#define AppVersion "0.4.6"
 #define AppPublisher "Airloom contributors"
 #define AppURL "https://github.com/chummumm/airloom"
 
@@ -10,9 +10,13 @@ AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
-DefaultDirName={localappdata}\Programs\Airloom
+DefaultDirName={autopf}\Airloom
 DefaultGroupName=Airloom
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
+UsePreviousPrivileges=yes
+AllowNetworkDrive=no
+AllowUNCPath=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.22000
@@ -44,14 +48,20 @@ Name: "{group}\Airloom"; Filename: "{app}\Airloom.exe"
 Name: "{autodesktop}\Airloom"; Filename: "{app}\Airloom.exe"; Tasks: desktopicon; Check: IsNewInstall
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Tasks: startup; Check: IsNewInstall
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Airloom"; ValueData: """{app}\Airloom.exe"" --background"; Tasks: startup; Check: IsNewUserInstall
 
 [Run]
-Filename: "{app}\Airloom.exe"; Description: "Open Airloom"; Flags: nowait postinstall skipifsilent
+Filename: "{sys}\reg.exe"; Parameters: "{code:StartupParameters}"; Flags: runhidden runasoriginaluser; Tasks: startup; Check: IsNewMachineInstall
+Filename: "{app}\Airloom.exe"; Description: "Open Airloom"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var
   InstalledDir, InstalledVersion: String;
+
+function GetDriveType(RootPath: String): LongWord;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+function GetPathAttributes(Path: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
 
 procedure InitializeWizard;
 var
@@ -59,13 +69,61 @@ var
 begin
   Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
     ExpandConstant('{#SetupSetting("AppId")}') + '_is1';
-  if RegQueryStringValue(HKCU64, Key, 'Inno Setup: App Path', InstalledDir) then
-    RegQueryStringValue(HKCU64, Key, 'DisplayVersion', InstalledVersion);
+  if RegQueryStringValue(HKA, Key, 'Inno Setup: App Path', InstalledDir) then
+    RegQueryStringValue(HKA, Key, 'DisplayVersion', InstalledVersion);
 end;
 
 function IsNewInstall: Boolean;
 begin
   Result := InstalledDir = '';
+end;
+
+function IsNewUserInstall: Boolean;
+begin
+  Result := IsNewInstall and not IsAdminInstallMode;
+end;
+
+function IsNewMachineInstall: Boolean;
+begin
+  Result := IsNewInstall and IsAdminInstallMode;
+end;
+
+function StartupParameters(Param: String): String;
+begin
+  Result := 'add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Airloom /t REG_SZ /d ' +
+    '"\"' + ExpandConstant('{app}\Airloom.exe') + '\" --background" /f';
+end;
+
+function MachinePathError(Path: String): String;
+var
+  Root, Parent: String;
+  Attributes: LongWord;
+begin
+  Root := AddBackslash(ExtractFileDrive(Path));
+  if (GetDriveType(Root) <> 3) or (CompareText(AddBackslash(Path), Root) = 0) then
+  begin
+    Result := 'Choose an application folder on a local fixed drive.';
+    Exit;
+  end;
+
+  while CompareText(AddBackslash(Path), Root) <> 0 do
+  begin
+    Attributes := GetPathAttributes(Path);
+    if (Attributes <> $FFFFFFFF) and
+        (((Attributes and $10) = 0) or ((Attributes and $400) <> 0)) then
+    begin
+      Result := 'The installation path contains a file, link, or junction: ' + Path;
+      Exit;
+    end;
+    Parent := ExtractFileDir(Path);
+    if (Parent = '') or (Parent = Path) then
+    begin
+      Result := 'Choose an application folder on a local fixed drive.';
+      Exit;
+    end;
+    Path := Parent;
+  end;
+  Result := '';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -123,17 +181,24 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Helper: String;
+  Helper, Destination: String;
   ExitCode: Integer;
 begin
   Result := '';
+  Destination := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
   if (not IsNewInstall) and
       (CompareText(RemoveBackslashUnlessRoot(ExpandFileName(InstalledDir)),
-       RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')))) <> 0) then
+       Destination) <> 0) then
   begin
     Result := 'Airloom is already installed in ' + InstalledDir +
       '. Run Setup for that folder to update it.';
     Exit;
+  end;
+  if IsAdminInstallMode then
+  begin
+    Result := MachinePathError(Destination);
+    if Result <> '' then
+      Exit;
   end;
   ExtractTemporaryFile('Airloom.Update.exe');
   Helper := ExpandConstant('{tmp}\Airloom.Update.exe');
